@@ -1,0 +1,260 @@
+<script>
+    // --- Configuration ---
+    const segments = [
+        { label: '15%', color: '#FF5733', text: '#FFFFFF' },
+        { label: 'Try Again', color: '#C70039', text: '#FFFFFF' }, // Target bad luck slot
+        { label: '20%', color: '#900C3F', text: '#FFFFFF' },
+        { label: '12%', color: '#581845', text: '#FFFFFF' },
+        { label: '50%', color: '#FFC300', text: '#333333' }, // Big win
+        { label: '5%',  color: '#DAF7A6', text: '#333333' },
+        { label: '25%', color: '#33FF57', text: '#333333' },
+        { label: '10%', color: '#33C1FF', text: '#FFFFFF' }
+    ];
+
+    // --- Variables ---
+    const canvas = document.getElementById('wheelCanvas');
+    const ctx = canvas.getContext('2d');
+    const spinBtn = document.getElementById('spinBtn');
+    const rim = document.getElementById('rim');
+    
+    let currentAngle = 0; // Current rotation in radians
+    let isSpinning = false;
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+    const radius = canvas.width / 2 - 20; // Padding inside canvas
+    const arcSize = (2 * Math.PI) / segments.length; // Angle per segment
+
+    // --- Initialization (No changes here) ---
+    
+    // Add lights to the rim
+    const totalLights = 24;
+    for (let i = 0; i < totalLights; i++) {
+        const bulb = document.createElement('div');
+        bulb.className = 'bulb';
+        const angle = (i / totalLights) * 2 * Math.PI;
+        // Position on rim circle
+        const r = 50 + 2; // % from center + offset
+        bulb.style.left = `${50 + 50 * Math.cos(angle)}%`;
+        bulb.style.top = `${50 + 50 * Math.sin(angle)}%`;
+        bulb.style.transform = `translate(-50%, -50%)`;
+        bulb.style.animation = `pulse-light 1s infinite ${i % 2 === 0 ? '0s' : '0.5s'}`;
+        rim.appendChild(bulb);
+    }
+
+    // Add custom style for light animation
+    const styleSheet = document.createElement("style");
+    styleSheet.innerText = `
+        @keyframes pulse-light {
+            0%, 100% { opacity: 0.3; transform: translate(-50%, -50%) scale(1); }
+            50% { opacity: 1; transform: translate(-50%, -50%) scale(1.2); }
+        }
+    `;
+    document.head.appendChild(styleSheet);
+
+    // --- Drawing the Wheel (No changes here) ---
+    
+    function drawWheel() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        segments.forEach((segment, i) => {
+            const angle = i * arcSize;
+            
+            ctx.save();
+            
+            // Draw Slice
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY);
+            ctx.arc(centerX, centerY, radius, angle, angle + arcSize);
+            ctx.fillStyle = segment.color;
+            ctx.fill();
+            ctx.stroke();
+
+            // Draw Text
+            ctx.translate(centerX, centerY);
+            ctx.rotate(angle + arcSize / 2); // Rotate to center of slice
+            ctx.textAlign = 'right';
+            ctx.fillStyle = segment.text;
+            ctx.font = 'bold 48px Poppins'; // Big font for canvas
+            ctx.fillText(segment.label, radius - 40, 15); // Position text
+            
+            // Add "OFF" text below if it's a number
+            if (segment.label.includes('%')) {
+               ctx.font = 'bold 24px Poppins';
+               ctx.fillText('OFF', radius - 40, 45);
+            }
+
+            ctx.restore();
+        });
+    }
+    
+    // --- New Weighted Winner Logic ---
+
+    function getWeightedWinnerIndex(segments) {
+        // Find the index of the "Try Again" segment
+        const tryAgainIndex = segments.findIndex(s => s.label === 'Try Again');
+
+        if (Math.random() < 0.70) { // 70% chance to return 'Try Again' index
+            return tryAgainIndex;
+        } else {
+            // 30% chance to return one of the other segments (discounts)
+            const discountSegments = segments.filter(s => s.label !== 'Try Again');
+            
+            // Select a random discount segment
+            const randomDiscount = discountSegments[Math.floor(Math.random() * discountSegments.length)];
+            
+            // Return the original index of the selected discount segment
+            return segments.indexOf(randomDiscount);
+        }
+    }
+
+    // --- Spin Logic (Modified) ---
+
+    function easeOutQuart(x) {
+        return 1 - Math.pow(1 - x, 4);
+    }
+
+    function spin() {
+        if (isSpinning) return;
+        isSpinning = true;
+        spinBtn.classList.remove('animate-hint'); // Stop pulsing hint
+
+        // 1. Determine the WINNING INDEX using the new weighted function
+        const winningIndex = getWeightedWinnerIndex(segments);
+
+        // 2. Calculate the target angle for that index to stop at the pointer (top)
+        
+        // Target angle in radians for the START of the winning slice
+        const targetSliceStartRad = winningIndex * arcSize;
+
+        // Pointer is at the top (270 degrees or 3*PI/2) in a standard canvas coordinate system.
+        const pointerOffsetRad = 3 * Math.PI / 2;
+
+        // We want the MIDDLE of the winning slice to be under the pointer.
+        const targetMidpointRad = targetSliceStartRad + (arcSize / 2);
+
+        // The angle the wheel needs to rotate to bring the middle of the segment to the top (pointer)
+        // Since we are rotating the canvas CSS transform NEGATIVELY, the rotation is:
+        // (2*PI - targetMidpointRad + pointerOffsetRad) normalized
+        
+        let desiredRotationRad = targetMidpointRad - pointerOffsetRad;
+        
+        // Normalize the desired rotation to be positive
+        desiredRotationRad = (desiredRotationRad % (2 * Math.PI) + (2 * Math.PI)) % (2 * Math.PI);
+        
+        // The final angle to stop at (relative to 0 rotation)
+        const finalStopRad = currentAngle + (2 * Math.PI * 5) + (2 * Math.PI) - desiredRotationRad;
+        
+        // Minimum 5 full spins (10*PI) + rotation to stop point
+        const minSpins = 5;
+        const totalRotationRad = (minSpins * 2 * Math.PI) + (finalStopRad % (2 * Math.PI));
+
+
+        const startAngle = currentAngle;
+        const finalAngle = totalRotationRad; 
+        
+        const duration = 4000; // 4 seconds
+        const startTime = performance.now();
+
+        function animate(currentTime) {
+            const elapsed = currentTime - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            
+            // Easing
+            const ease = easeOutQuart(progress);
+            
+            currentAngle = startAngle + (finalAngle - startAngle) * ease;
+            
+            // Rotate Canvas using CSS transform for better performance than redrawing
+            canvas.style.transform = `rotate(-${currentAngle * (180/Math.PI)}deg)`;
+
+            if (progress < 1) {
+                requestAnimationFrame(animate);
+            } else {
+                isSpinning = false;
+                // Pass the index directly since the rotation was calculated to stop there
+                showModal(segments[winningIndex]);
+            }
+        }
+
+        requestAnimationFrame(animate);
+    }
+    
+    // The original determineWinner is no longer needed since the winningIndex is set before the spin.
+    // function determineWinner(finalAngleRad) { ... }
+
+    // --- Interaction ---
+    
+    spinBtn.addEventListener('click', spin);
+    canvas.addEventListener('click', spin);
+
+    // --- Modal & Confetti (No changes here) ---
+
+    const modal = document.getElementById('resultModal');
+    const winnerText = document.getElementById('winnerText');
+
+    function showModal(winner) {
+        winnerText.textContent = winner.label.includes('%') ? winner.label + ' OFF' : winner.label;
+        modal.classList.add('active');
+        
+        // Trigger confetti if it's a good discount
+        if (winner.label !== 'Try Again') {
+            startConfetti();
+        }
+    }
+
+    function closeModal() {
+        modal.classList.remove('active');
+        stopConfetti();
+        spinBtn.classList.add('animate-hint');
+    }
+
+    // Simple Confetti
+    let confettiInterval;
+    const confettiCanvas = document.getElementById('confettiCanvas');
+    const cCtx = confettiCanvas.getContext('2d');
+    let particles = [];
+
+    function resizeConfetti() {
+        confettiCanvas.width = window.innerWidth;
+        confettiCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeConfetti);
+    resizeConfetti();
+
+    function createParticle() {
+        return {
+            x: Math.random() * confettiCanvas.width,
+            y: -10,
+            color: `hsl(${Math.random() * 360}, 100%, 50%)`,
+            size: Math.random() * 10 + 5,
+            speedY: Math.random() * 3 + 2,
+            speedX: Math.random() * 4 - 2
+        };
+    }
+
+    function updateConfetti() {
+        cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+        particles.forEach((p, index) => {
+            p.y += p.speedY;
+            p.x += p.speedX;
+            cCtx.fillStyle = p.color;
+            cCtx.fillRect(p.x, p.y, p.size, p.size);
+            if (p.y > confettiCanvas.height) particles[index] = createParticle();
+        });
+        if (particles.length > 0) requestAnimationFrame(updateConfetti);
+    }
+
+    function startConfetti() {
+        particles = Array.from({ length: 100 }, createParticle);
+        updateConfetti();
+    }
+
+    function stopConfetti() {
+        particles = [];
+        cCtx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+    }
+
+    // --- Start ---
+    drawWheel();
+
+</script>
